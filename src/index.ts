@@ -1,13 +1,14 @@
+import dotenv from 'dotenv';
+
+dotenv.config();
+
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import connectDB from './config/db';
 import authRoutes from './routes/auth';
 import catalogRoutes from './routes/catalog';
 import ordersRoutes from './routes/orders';
 import uploadRoutes from './routes/upload';
-
-dotenv.config();
 
 const app: Application = express();
 const PORT = process.env.PORT || 5000;

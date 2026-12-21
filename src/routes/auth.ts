@@ -1,10 +1,97 @@
 import { Router, Request, Response } from 'express';
+import { OAuth2Client } from 'google-auth-library';
 import User from '../models/User';
 import Order from '../models/Order';
+import { sendOtp, verifyOtp, resendOtp } from '../utils/msg91';
+import { signAuthToken } from '../utils/jwt';
+import { attachAuthIfPresent, rejectMismatchedUid } from '../middleware/auth';
 
 const router = Router();
+router.use(attachAuthIfPresent);
 
 const USER_PUBLIC_FIELDS = 'uid name phone email role joinedAt address addresses wishlist';
+const PHONE_REGEX = /^\d{10}$/;
+
+// Placeholder until the real Firebase/Google Cloud OAuth client ID is
+// supplied — see docs/backend_api_map.md and GOOGLE_CLIENT_ID in .env.
+// Verification below fails closed (clear 401) if this is still a
+// placeholder, rather than silently accepting unverified tokens.
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+router.post('/otp/send', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { phone } = req.body;
+    if (!phone || !PHONE_REGEX.test(phone)) {
+      res.status(400).json({ success: false, message: 'Enter a valid 10-digit phone number' });
+      return;
+    }
+
+    const result = await sendOtp(phone);
+    if (result.type !== 'success') {
+      res.status(502).json({ success: false, message: result.message || 'Failed to send OTP' });
+      return;
+    }
+
+    res.json({ success: true, message: 'OTP sent successfully' });
+  } catch (error) {
+    console.error('Send OTP error:', error);
+    res.status(500).json({ success: false, message: 'Server error while sending OTP' });
+  }
+});
+
+router.post('/otp/resend', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { phone } = req.body;
+    if (!phone || !PHONE_REGEX.test(phone)) {
+      res.status(400).json({ success: false, message: 'Enter a valid 10-digit phone number' });
+      return;
+    }
+
+    const result = await resendOtp(phone);
+    if (result.type !== 'success') {
+      res.status(502).json({ success: false, message: result.message || 'Failed to resend OTP' });
+      return;
+    }
+
+    res.json({ success: true, message: 'OTP resent successfully' });
+  } catch (error) {
+    console.error('Resend OTP error:', error);
+    res.status(500).json({ success: false, message: 'Server error while resending OTP' });
+  }
+});
+
+router.post('/otp/verify', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { phone, otp } = req.body;
+    if (!phone || !PHONE_REGEX.test(phone)) {
+      res.status(400).json({ success: false, message: 'Enter a valid 10-digit phone number' });
+      return;
+    }
+    if (!otp) {
+      res.status(400).json({ success: false, message: 'OTP is required' });
+      return;
+    }
+
+    const result = await verifyOtp(phone, otp);
+    if (result.type !== 'success') {
+      res.status(401).json({ success: false, message: result.message || 'Invalid or expired OTP' });
+      return;
+    }
+
+    const user = await User.findOne({ phone }).select(USER_PUBLIC_FIELDS);
+
+    res.json({
+      success: true,
+      message: 'OTP verified',
+      isNewUser: !user,
+      user: user || null,
+      token: user ? signAuthToken({ uid: user.uid, role: user.role }) : null,
+    });
+  } catch (error) {
+    console.error('Verify OTP error:', error);
+    res.status(500).json({ success: false, message: 'Server error while verifying OTP' });
+  }
+});
 
 router.post('/signup', async (req: Request, res: Response): Promise<void> => {
   try {
@@ -63,6 +150,7 @@ router.post('/signup', async (req: Request, res: Response): Promise<void> => {
         address: newUser.address,
         wishlist: newUser.wishlist || [],
       },
+      token: signAuthToken({ uid: newUser.uid, role: newUser.role }),
     });
   } catch (error) {
     console.error('Signup error:', error);
@@ -130,10 +218,71 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
         address: user.address,
         wishlist: user.wishlist || [],
       },
+      token: signAuthToken({ uid: user.uid, role: user.role }),
     });
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({ success: false, message: 'Server error during login' });
+  }
+});
+
+// Google Sign-In. The User schema requires `phone` + `password` (used by
+// every other route, including SMS OTP) and Google provides neither, so a
+// brand-new Google user is NOT created here — that would mean loosening
+// required fields on a live schema. Instead: an existing user (matched by
+// email) gets an instant login; a new one gets `isNewUser: true` plus
+// their Google name/email so the client can collect a phone number and
+// finish via the existing, already-validated `/signup` endpoint.
+router.post('/google', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { idToken } = req.body;
+    if (!idToken) {
+      res.status(400).json({ success: false, message: 'idToken is required' });
+      return;
+    }
+    if (!process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID === 'REPLACE_WITH_REAL_GOOGLE_OAUTH_CLIENT_ID') {
+      res.status(503).json({ success: false, message: 'Google Sign-In is not configured on the server yet' });
+      return;
+    }
+
+    let payload;
+    try {
+      const ticket = await googleClient.verifyIdToken({ idToken, audience: process.env.GOOGLE_CLIENT_ID });
+      payload = ticket.getPayload();
+    } catch (verifyError) {
+      console.error('Google token verification failed:', verifyError);
+      res.status(401).json({ success: false, message: 'Invalid Google token' });
+      return;
+    }
+
+    if (!payload?.email) {
+      res.status(400).json({ success: false, message: 'Google account has no email' });
+      return;
+    }
+
+    const user = await User.findOne({ email: payload.email }).select(USER_PUBLIC_FIELDS);
+
+    if (!user) {
+      res.json({
+        success: true,
+        message: 'No account found for this Google email — complete signup to continue',
+        isNewUser: true,
+        user: null,
+        googleProfile: { name: payload.name || '', email: payload.email },
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      message: 'Login successful',
+      isNewUser: false,
+      user,
+      token: signAuthToken({ uid: user.uid, role: user.role }),
+    });
+  } catch (error) {
+    console.error('Google sign-in error:', error);
+    res.status(500).json({ success: false, message: 'Server error during Google sign-in' });
   }
 });
 
@@ -190,6 +339,7 @@ router.put('/profile', async (req: Request, res: Response): Promise<void> => {
       res.status(400).json({ success: false, message: 'User ID required' });
       return;
     }
+    if (rejectMismatchedUid(req, res, uid)) return;
 
     const updates: Record<string, unknown> = {};
 
@@ -236,6 +386,7 @@ router.put('/address', async (req: Request, res: Response): Promise<void> => {
       res.status(400).json({ success: false, message: 'User ID and address required' });
       return;
     }
+    if (rejectMismatchedUid(req, res, uid)) return;
     const user = await User.findOneAndUpdate(
       { uid },
       { address },
@@ -260,6 +411,7 @@ router.put('/addresses', async (req: Request, res: Response): Promise<void> => {
       res.status(400).json({ success: false, message: 'User ID and address required' });
       return;
     }
+    if (rejectMismatchedUid(req, res, uid)) return;
     const user = await User.findOne({ uid });
     if (!user) {
       res.status(404).json({ success: false, message: 'User not found' });
@@ -292,6 +444,7 @@ router.delete('/addresses', async (req: Request, res: Response): Promise<void> =
       res.status(400).json({ success: false, message: 'uid and index required' });
       return;
     }
+    if (rejectMismatchedUid(req, res, uid)) return;
     const user = await User.findOne({ uid });
     if (!user) {
       res.status(404).json({ success: false, message: 'User not found' });
@@ -316,6 +469,7 @@ router.delete('/users/:uid', async (req: Request, res: Response): Promise<void> 
       res.status(400).json({ success: false, message: 'User ID required' });
       return;
     }
+    if (rejectMismatchedUid(req, res, uid)) return;
 
     const user = await User.findOneAndDelete({ uid, role: 'customer' });
     if (!user) {
@@ -340,6 +494,7 @@ router.post('/wishlist/toggle', async (req: Request, res: Response): Promise<voi
       res.status(400).json({ success: false, message: 'uid and productId required' });
       return;
     }
+    if (rejectMismatchedUid(req, res, uid)) return;
     const user = await User.findOne({ uid });
     if (!user) {
       res.status(404).json({ success: false, message: 'User not found' });
