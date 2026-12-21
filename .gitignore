@@ -1,8 +1,3 @@
-# The backend has its own separate git repository and remote
-# (github.com/tanmaybodhale/shivkrupa-backend) that Render deploys from —
-# intentionally not tracked here so that pipeline is unaffected.
-shivkrupa-backend/
-
 # Personal/local Claude Code settings (permission mode etc.) — not meant
 # to be shared or committed.
 .claude/settings.local.json
