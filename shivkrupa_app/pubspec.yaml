@@ -1,0 +1,72 @@
+name: shivkrupa_app
+description: "Shivkrupa Emporium - Your Neighbourhood Everything Store"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+
+  # State management
+  provider: ^6.1.2
+
+  # Routing
+  go_router: ^14.6.2
+
+  # Networking
+  dio: ^5.7.0
+
+  # Secure storage
+  flutter_secure_storage: ^9.2.2
+
+  # Image caching
+  cached_network_image: ^3.4.1
+
+  # Loading skeletons
+  shimmer: ^3.0.0
+
+  # Fonts
+  google_fonts: ^6.2.1
+
+  # Push notifications
+  firebase_core: ^3.8.0
+  firebase_messaging: ^15.1.5
+  flutter_local_notifications: ^18.0.1
+
+  # Connectivity
+  connectivity_plus: ^6.1.1
+
+  # Local formatting
+  intl: ^0.19.0
+
+  # Google Sign-In
+  google_sign_in: ^6.2.2
+
+  # Native share
+  share_plus: ^10.1.3
+
+  # Phone/WhatsApp/URL launching
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^5.0.0
+
+  # App icons/splash
+  flutter_launcher_icons: ^0.14.2
+  flutter_native_splash: ^2.4.3
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+    - assets/icons/
